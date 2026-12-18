@@ -1,0 +1,22 @@
+# Secretos
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Spark
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Datos locales (salidas del simulador, checkpoints)
+data/
+
+# Sistema
+.DS_Store
+Thumbs.db
+.vscode/

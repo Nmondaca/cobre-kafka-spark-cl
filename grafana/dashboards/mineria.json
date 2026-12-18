@@ -1,0 +1,215 @@
+{
+  "uid": "mineria-streaming",
+  "title": "Faena Los Andes · sensores en streaming",
+  "description": "P2.2: Redpanda → Spark Structured Streaming → TimescaleDB. Datos simulados.",
+  "tags": ["mineria", "streaming", "p2.2"],
+  "timezone": "America/Santiago",
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "editable": true,
+  "time": { "from": "now-30m", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "sensor",
+        "label": "Sensor",
+        "type": "custom",
+        "query": "vibracion,temperatura,corriente,flujo",
+        "current": { "text": "vibracion", "value": "vibracion" },
+        "options": []
+      },
+      {
+        "name": "equipo",
+        "label": "Equipo",
+        "type": "query",
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+        "query": "select equipo_id from equipos order by 1",
+        "refresh": 1,
+        "current": { "text": "MOLINO-02", "value": "MOLINO-02" },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Eventos por minuto (últimos 5 min)",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select count(*) / 5.0 as eventos_min from raw_eventos where ts_evento > now() - interval '1 day' and ts_ingesta > now() - interval '5 minutes'"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Alertas (rango elegido)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "orange" } } },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select count(*) as alertas from alertas where $__timeFilter(ts)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Mensajes inválidos (DLQ)",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select count(*) as invalidos from eventos_invalidos where $__timeFilter(ts_llegada)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Eventos fuera del watermark",
+      "description": "Están en raw_eventos pero llegaron después de que Spark cerró su ventana.",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select coalesce(sum(n_descartados), 0) as descartados from v_descartados_por_watermark where $__timeFilter(ventana_inicio)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "$sensor por equipo (promedio por minuto, en vivo)",
+      "description": "Agregado continuo de TimescaleDB sobre raw_eventos: provisional, se actualiza al llegar cada evento.",
+      "gridPos": { "x": 0, "y": 4, "w": 16, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select minuto as time, equipo_id as metric, promedio from cagg_sensores_1min where $__timeFilter(minuto) and sensor = '$sensor' order by 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Alertas recientes",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select ts, equipo_id, sensor, round(valor::numeric, 2) as valor, regla, severidad from alertas where $__timeFilter(ts) order by ts desc limit 50"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "$equipo · $sensor: provisional (TimescaleDB) vs. final (Spark, tras el watermark)",
+      "description": "La serie de Spark aparece con el atraso de la tolerancia: cada ventana se escribe una sola vez, cuando el watermark la cierra.",
+      "gridPos": { "x": 0, "y": 13, "w": 16, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select minuto as time, promedio as provisional from cagg_sensores_1min where $__timeFilter(minuto) and equipo_id = '$equipo' and sensor = '$sensor' order by 1"
+        },
+        {
+          "refId": "B",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select ventana_inicio as time, promedio as final_spark from agg_sensores_1min where $__timeFilter(ventana_inicio) and equipo_id = '$equipo' and sensor = '$sensor' order by 1"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Latencia de punta a punta (s)",
+      "description": "ts_ingesta − ts_envio de raw_eventos: desde que el equipo publica hasta que Spark escribe.",
+      "gridPos": { "x": 16, "y": 13, "w": 8, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select time_bucket('1 minute', ts_ingesta) as time, percentile_cont(0.5) within group (order by extract(epoch from ts_ingesta - ts_envio)) as p50, percentile_cont(0.95) within group (order by extract(epoch from ts_ingesta - ts_envio)) as p95 from raw_eventos where $__timeFilter(ts_ingesta) and ts_evento >= $__timeFrom()::timestamptz - interval '1 day' and entrega_simulada = 'normal' group by 1 order by 1"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Disponibilidad de hoy por equipo",
+      "gridPos": { "x": 0, "y": 21, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 0.85 },
+              { "color": "green", "value": 0.95 }
+            ]
+          }
+        }
+      },
+      "options": { "orientation": "horizontal", "displayMode": "gradient" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select equipo_id, disponibilidad from v_disponibilidad_diaria where fecha = (now() at time zone 'America/Santiago')::date order by equipo_id"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Valor producido estimado por día (USD)",
+      "description": "Toneladas de la correa de producción × ley simulada × recuperación × precio del cobre (mindicador.cl, datos del Banco Central de Chile).",
+      "gridPos": { "x": 12, "y": 21, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "timescale" },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "select fecha::text as fecha, round(valor_producido_usd::numeric, 0) as valor_usd from v_produccion_diaria order by fecha desc limit 14"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+# Catálogo de la faena simulada "Faena Los Andes" (ficticia).
+#
+# Cada tipo de equipo define sus sensores con:
+#   media / desviacion : régimen normal de operación (ruido gaussiano alrededor de la media)
+#   min_normal / max_normal : rango normal; fuera de él la regla de umbral genera una alerta
+#   unidad
+# Cada equipo hereda los sensores de su tipo y puede sobrescribir la media.
+# `capacidad_tph` es la capacidad nominal en toneladas por hora.
+
+faena: Faena Los Andes
+ley_media_cu_pct: 0.62        # ley de cabeza media (% de cobre)
+recuperacion_pct: 86.0        # recuperación metalúrgica de la planta
+
+tipos:
+  chancador:
+    temperatura: {media: 55.0, desviacion: 1.5, min_normal: 30.0, max_normal: 75.0, unidad: "°C"}
+    vibracion:   {media: 4.5,  desviacion: 0.4, min_normal: 0.5,  max_normal: 9.0,  unidad: "mm/s"}
+    corriente:   {media: 310., desviacion: 12., min_normal: 150., max_normal: 420., unidad: "A"}
+  molino:
+    temperatura: {media: 62.0, desviacion: 1.2, min_normal: 35.0, max_normal: 80.0, unidad: "°C"}
+    vibracion:   {media: 3.2,  desviacion: 0.3, min_normal: 0.5,  max_normal: 7.1,  unidad: "mm/s"}
+    corriente:   {media: 820., desviacion: 25., min_normal: 400., max_normal: 1050., unidad: "A"}
+  correa:
+    vibracion:   {media: 2.1,  desviacion: 0.25, min_normal: 0.2, max_normal: 4.5,  unidad: "mm/s"}
+    corriente:   {media: 140., desviacion: 6.,  min_normal: 60.,  max_normal: 190., unidad: "A"}
+    flujo:       {media: 2400., desviacion: 90., min_normal: 1200., max_normal: 3100., unidad: "t/h"}
+  bomba:
+    temperatura: {media: 48.0, desviacion: 1.0, min_normal: 25.0, max_normal: 70.0, unidad: "°C"}
+    vibracion:   {media: 2.8,  desviacion: 0.3, min_normal: 0.3,  max_normal: 6.0,  unidad: "mm/s"}
+    corriente:   {media: 95.0, desviacion: 4.0, min_normal: 40.0, max_normal: 130., unidad: "A"}
+    flujo:       {media: 1800., desviacion: 60., min_normal: 900., max_normal: 2300., unidad: "m3/h"}
+
+equipos:
+  - {equipo_id: CHANCADOR-01, tipo_equipo: chancador, area: chancado,   capacidad_tph: 3000}
+  - {equipo_id: CHANCADOR-02, tipo_equipo: chancador, area: chancado,   capacidad_tph: 3000}
+  - {equipo_id: CORREA-01,    tipo_equipo: correa,    area: chancado,   capacidad_tph: 3200}
+  - {equipo_id: CORREA-02,    tipo_equipo: correa,    area: molienda,   capacidad_tph: 3200, medias: {flujo: 2300.}}
+  - {equipo_id: MOLINO-01,    tipo_equipo: molino,    area: molienda,   capacidad_tph: 1250}
+  - {equipo_id: MOLINO-02,    tipo_equipo: molino,    area: molienda,   capacidad_tph: 1250}
+  - {equipo_id: BOMBA-01,     tipo_equipo: bomba,     area: flotacion,  capacidad_tph: 0}
+  - {equipo_id: BOMBA-02,     tipo_equipo: bomba,     area: flotacion,  capacidad_tph: 0}
+
+# La producción se mide en la correa que alimenta la molienda (CORREA-02, sensor flujo en t/h).
+equipo_produccion: CORREA-02

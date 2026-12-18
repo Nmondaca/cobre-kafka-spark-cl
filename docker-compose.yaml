@@ -1,0 +1,218 @@
+# P2.2: todo local y open source.
+#   simulador → Redpanda (Kafka) → Spark Structured Streaming → TimescaleDB → Grafana
+#                                        └→ tópico alertas → notificador
+#
+#   docker compose up -d --build         → levantar (la 1.ª vez descarga imágenes y jars)
+#   docker compose --profile consola up -d   → además, Redpanda Console en http://localhost:8080
+#   docker compose --profile tests run --rm tests   → tests de Spark dentro del contenedor
+#   docker compose down                  → detener (agrega -v para borrar datos y checkpoints)
+#
+# Interfaces: Grafana http://localhost:3000 (admin / admin) · Spark UI http://localhost:4040
+#
+# Memoria (límites de abajo): ~5,4 GB de techo sin la consola (uso típico 3-4 GB). Con 16 GB
+# de RAM y ~7,5 GB para Docker, conviene no tener otros stacks levantados al mismo tiempo
+# (por ejemplo, el Airflow de P1).
+---
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/app.Dockerfile
+  image: mineria-kafka-app:local
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    KAFKA_BOOTSTRAP: redpanda:9092
+    TIMESCALE_DSN: postgresql://mineria:mineria@timescale:5432/mineria
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v26.2.6
+    command:
+      - redpanda
+      - start
+      # dev-container: un nodo, sin fsync estricto y sin reservar toda la CPU (solo desarrollo)
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --default-log-level=warn
+    ports:
+      - "19092:19092"
+    volumes:
+      - redpanda-datos:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 5s
+      retries: 20
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 1500M
+
+  topicos:
+    image: redpandadata/redpanda:v26.2.6
+    entrypoint: ["/bin/bash", "-c"]
+    # 3 particiones con key = equipo_id; retención de 1 día (alcanza para reprocesar)
+    command:
+      - |
+        rpk topic create sensores -p 3 -c retention.ms=86400000 -X brokers=redpanda:9092 || true
+        rpk topic create alertas -p 1 -c retention.ms=604800000 -X brokers=redpanda:9092 || true
+        rpk topic list -X brokers=redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: "no"
+
+  consola:
+    image: redpandadata/console:v3.13.1
+    profiles: ["consola"]
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8080:8080"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  timescale:
+    image: timescale/timescaledb:2.31.0-pg17
+    environment:
+      POSTGRES_USER: mineria
+      POSTGRES_PASSWORD: mineria
+      POSTGRES_DB: mineria
+      TIMESCALEDB_TELEMETRY: "off"
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=50"]
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescale-datos:/var/lib/postgresql/data
+      - ./sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mineria -d mineria"]
+      interval: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  precio-cobre:
+    <<: *app
+    command: ["python", "-m", "scripts.cargar_precio_cobre"]
+    depends_on:
+      timescale:
+        condition: service_healthy
+    restart: "no"
+
+  spark:
+    build:
+      context: .
+      dockerfile: docker/spark.Dockerfile
+    image: mineria-spark:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      CHECKPOINTS_DIR: /data/checkpoints
+      # Heap del driver; en modo local el driver también ejecuta las tareas
+      PYSPARK_SUBMIT_ARGS: --driver-memory 1500m pyspark-shell
+    ports:
+      - "4040:4040"
+    volumes:
+      - spark-checkpoints:/data/checkpoints
+      - spark-ivy:/ivy
+    depends_on:
+      topicos:
+        condition: service_completed_successfully
+      timescale:
+        condition: service_healthy
+    restart: on-failure
+    deploy:
+      resources:
+        limits:
+          memory: 2500M
+
+  simulador:
+    <<: *app
+    command: ["python", "-m", "simulator.main"]
+    environment:
+      <<: *app-env
+      SIM_SALIDA: kafka
+      SIM_KAFKA: redpanda:9092
+      SIM_TOPICO: sensores
+      SIM_INTERVALO_S: ${SIM_INTERVALO_S:-5}
+      SIM_TASA_FALLAS: ${SIM_TASA_FALLAS:-0.5}
+      SIM_TASA_DETENCIONES: ${SIM_TASA_DETENCIONES:-0.1}
+      SIM_PROB_TARDIO: ${SIM_PROB_TARDIO:-0.02}
+      SIM_PROB_MUY_TARDIO: ${SIM_PROB_MUY_TARDIO:-0.005}
+      SIM_PROB_DUPLICADO: ${SIM_PROB_DUPLICADO:-0.01}
+      SIM_PROB_INVALIDO: ${SIM_PROB_INVALIDO:-0.002}
+    depends_on:
+      topicos:
+        condition: service_completed_successfully
+    restart: on-failure
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  notificador:
+    <<: *app
+    command: ["python", "-m", "notifier.main"]
+    depends_on:
+      topicos:
+        condition: service_completed_successfully
+    restart: on-failure
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  grafana:
+    image: grafana/grafana:13.2.5
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/mineria.json
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-datos:/var/lib/grafana
+    depends_on:
+      timescale:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  tests:
+    # Misma imagen que `spark`; el build permite correr los tests sin haber levantado el stack
+    build:
+      context: .
+      dockerfile: docker/spark.Dockerfile
+    image: mineria-spark:local
+    profiles: ["tests"]
+    command: ["python", "-m", "pytest", "-v"]
+    environment:
+      SPARK_IVY_DIR: /ivy
+    volumes:
+      - spark-ivy:/ivy
+
+volumes:
+  redpanda-datos:
+  timescale-datos:
+  spark-checkpoints:
+  spark-ivy:
+  grafana-datos:

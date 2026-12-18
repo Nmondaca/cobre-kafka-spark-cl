@@ -1,0 +1,5 @@
+# Fin de línea LF en el repositorio y en la copia de trabajo: los archivos se copian a imágenes
+# Linux (Dockerfiles, SQL de init, YAML de aprovisionamiento) y así no dependen de core.autocrlf.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

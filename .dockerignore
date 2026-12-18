@@ -1,0 +1,11 @@
+.venv/
+.git/
+data/
+grafana/
+sql/
+docs/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.env
+spark-warehouse/

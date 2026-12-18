@@ -1,0 +1,43 @@
+[project]
+name = "mineria-streaming-kafka-spark"
+version = "0.1.0"
+description = "P2.2: sensores mineros en streaming 100 % local con Kafka (Redpanda), Spark Structured Streaming, TimescaleDB y Grafana."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0",
+    "pydantic>=2.10",
+    "pyyaml>=6.0",
+    "confluent-kafka>=2.6",
+    "psycopg[binary]>=3.2",
+]
+
+[dependency-groups]
+streaming = [
+    # La versión de pyspark debe coincidir con la del conector de Kafka (streaming/config.py)
+    "pyspark==4.3.0",
+    # pyspark pide pandas>=2.2; se deja <3 hasta validar la conversión con Arrow en pandas 3
+    "pandas>=2.2,<3",
+    "pyarrow>=18",
+]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+default-groups = ["dev", "streaming"]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PL", "RUF"]
+# RUF001-003: los textos en español usan σ, −, × y similares a propósito
+ignore = ["PLR2004", "PLR0913", "RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["spark: necesita Java y una SparkSession local (lento)"]
